@@ -1,0 +1,13 @@
+diff --git a/shared/src/commonMain/kotlin/com/brainage04/liftlog/xlsx/LiftWorkbook.kt b/shared/src/commonMain/kotlin/com/brainage04/liftlog/xlsx/LiftWorkbook.kt
+index ccaf3d8..21d7b10 100644
+--- a/shared/src/commonMain/kotlin/com/brainage04/liftlog/xlsx/LiftWorkbook.kt
++++ b/shared/src/commonMain/kotlin/com/brainage04/liftlog/xlsx/LiftWorkbook.kt
+@@ -319,7 +319,7 @@ object LiftWorkbook {
+                                 if (row.logged) added++
+                             }
+                             current == row -> Unit
+-                            !row.logged && (current.logged || session == app.active) -> Unit
++                            !row.logged && session == app.active -> Unit
+                             sameSet(current, row) -> byStep[row.step] = row
+                             else -> {
+                                 if (current.logged) conflicts++
