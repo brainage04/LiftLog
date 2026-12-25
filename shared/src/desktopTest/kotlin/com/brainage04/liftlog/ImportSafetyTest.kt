@@ -95,6 +95,16 @@ class ImportSafetyTest {
     }
 
     @Test
+    fun `a blank set in the file never erases the logged one of a finished session`() {
+        val open = Journal.log(Journal.start(SampleLog.initial()), 1, 40.0, "8", "", "2026-12-23").data
+        val app = Journal.finish(open)
+        val blank = app.session(2).map { it.copy(date = null, weight = null, reps = null) }
+        val merged = LiftWorkbook.merge(app, ImportedWorkbook(null, blank, emptyList()))
+        assertEquals(app.session(2), merged.data.session(2))
+        assertEquals(0, merged.conflicts)
+    }
+
+    @Test
     fun `a file trimmed to the sets performed adds its extra set to the matching session`() {
         var app = Journal.start(SampleLog.initial())
         app = Journal.log(app, 1, 40.0, "8", "", "2026-12-23").data
