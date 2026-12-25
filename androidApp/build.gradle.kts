@@ -68,6 +68,7 @@ dependencies {
     implementation(libs.compose.ui)
 
     testImplementation(libs.compose.material3)
+    testImplementation(libs.compose.ui.test.junit4)
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
 }
