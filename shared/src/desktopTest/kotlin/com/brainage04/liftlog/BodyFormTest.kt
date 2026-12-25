@@ -1,31 +1,28 @@
 package com.brainage04.liftlog
 
-import androidx.compose.runtime.saveable.SaverScope
-import com.brainage04.liftlog.domain.BodyMetric
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.runtime.mutableStateOf
 import com.brainage04.liftlog.ui.BodyForm
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
 
 class BodyFormTest {
-    private fun restored(form: BodyForm): BodyForm {
-        val saved = with(BodyForm.Saver) { SaverScope { true }.save(form) }
-        return BodyForm.Saver.restore(saved!!)!!
+    private val form = BodyForm(TextFieldState(), emptyMap(), mutableStateOf(""), mutableStateOf(null)).apply { startAt("2026-12-24") }
+
+    @Test
+    fun `an untouched date moves to the next day`() {
+        form.startAt("2026-12-25")
+        assertEquals("2026-12-25", form.date.text.toString())
     }
 
     @Test
-    fun `typed text comes back in its own fields`() {
-        val form = BodyForm()
-        form.fields.getValue(BodyMetric.Waist).value = "80"
-        form.typedDate = ""
-        form.error = "The date must look like 2026-12-21."
-        val back = restored(form)
-        assertEquals("80", back.fields.getValue(BodyMetric.Waist).value)
-        assertEquals("", back.fields.getValue(BodyMetric.Weight).value)
-        assertEquals("", back.typedDate)
-        assertEquals(form.error, back.error)
+    fun `an edited date stays`() {
+        for (typed in listOf("2026-12-2", "")) {
+            form.date.setTextAndPlaceCursorAtEnd(typed)
+            form.startAt("2026-12-25")
+            form.startAt("2026-12-26")
+            assertEquals(typed, form.date.text.toString())
+        }
     }
-
-    @Test
-    fun `an untouched date is not kept`() = assertNull(restored(BodyForm()).typedDate)
 }
