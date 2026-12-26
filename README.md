@@ -64,6 +64,6 @@ Data lives in `$XDG_DATA_HOME/liftlog/liftlog.json`, or `~/.local/share/liftlog/
 - The release APK is minified and shrunk with R8.
 - The desktop release is a jlink runtime with an AOT cache (JEP 483). `-Pliftlog.aot=none` builds a plain runtime. The training run opens the app, so it needs a display such as `xvfb-run`.
 
-The tests cover the plate calculator against the spreadsheet's plate table, progression and ADD WEIGHT, the superset order and rest rules, the rolling queue, the controller flow, and the spreadsheet round trip against a test workbook, `lifting-log.xlsx` (`shared/src/desktopTest/resources/`).
+The tests cover the plate calculator against the spreadsheet's plate table, progression and ADD WEIGHT, the superset order and rest rules, the rolling queue, the controller flow, the saved file on a real folder, and the spreadsheet round trip against a test workbook, `lifting-log.xlsx` (`shared/src/desktopTest/resources/`).
 
 `scripts/capture-apksim.sh` drives the release APK in a headless apksim container and saves screenshots.

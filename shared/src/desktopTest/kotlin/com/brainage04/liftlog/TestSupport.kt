@@ -52,14 +52,14 @@ fun withNewSession(workout: Workout, number: Int, base: AppData = SampleLog.init
 
 fun AppData.session(number: Int): List<LogRow> = Journal.sessionRows(this, number)
 
-class ControllerFixture(initial: AppData = SampleLog.initial()) {
+class ControllerFixture(initial: AppData = SampleLog.initial(), disk: TextStore? = null) {
     val file = MemoryStore()
     val clock = Clock()
     val alerter = CountingAlerter()
     val files = NoFiles()
     val app = AppController(
         scope = CoroutineScope(Dispatchers.Unconfined),
-        store = LiftStore(file),
+        store = LiftStore(disk ?: file),
         initial = initial,
         alerter = alerter,
         files = files,
