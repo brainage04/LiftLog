@@ -1,0 +1,13 @@
+diff --git a/shared/src/commonMain/kotlin/com/brainage04/liftlog/ui/BodyForm.kt b/shared/src/commonMain/kotlin/com/brainage04/liftlog/ui/BodyForm.kt
+index 1048508..3484c1a 100644
+--- a/shared/src/commonMain/kotlin/com/brainage04/liftlog/ui/BodyForm.kt
++++ b/shared/src/commonMain/kotlin/com/brainage04/liftlog/ui/BodyForm.kt
+@@ -24,7 +24,7 @@ class BodyForm(
+ 
+     /** Shows [today] unless the user edited the date, so a form restored the next day starts at that day. */
+     fun startAt(today: String) {
+-        if (date.text.contentEquals(shownDay)) date.setTextAndPlaceCursorAtEnd(today)
++        date.setTextAndPlaceCursorAtEnd(today)
+         shownDay = today
+     }
+ }

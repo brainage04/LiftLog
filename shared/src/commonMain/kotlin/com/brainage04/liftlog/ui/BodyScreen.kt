@@ -10,11 +10,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,21 +56,20 @@ fun BodyScreen(app: AppController, form: BodyForm) {
 
 @Composable
 private fun EntryForm(app: AppController, form: BodyForm) {
-    val today = remember { todayIso() }
-    val date = form.typedDate ?: today
     val fields = form.fields
+    LaunchedEffect(form) { form.startAt(todayIso()) }
     Panel(Modifier.fillMaxWidth().uiTag("panel", "entry")) {
         Text("New measurement", style = MaterialTheme.typography.titleLarge)
         OutlinedTextField(
-            date, { form.typedDate = it }, Modifier.fillMaxWidth().uiTag("field", "date"), label = { Text("Date (yyyy-MM-dd)") }, singleLine = true,
+            state = form.date, Modifier.fillMaxWidth().uiTag("field", "date"), label = { Text("Date (yyyy-MM-dd)") },
+            lineLimits = TextFieldLineLimits.SingleLine,
         )
         BodyMetric.entries.chunked(2).forEach { pair ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.gap)) {
                 pair.forEach { metric ->
-                    val field = fields.getValue(metric)
                     OutlinedTextField(
-                        field.value, { field.value = it }, Modifier.weight(1f).uiTag("field", metric.name),
-                        label = { Text("${metric.label} (${metric.unit})", maxLines = 1) }, singleLine = true,
+                        state = fields.getValue(metric), Modifier.weight(1f).uiTag("field", metric.name),
+                        label = { Text("${metric.label} (${metric.unit})", maxLines = 1) }, lineLimits = TextFieldLineLimits.SingleLine,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     )
                 }
@@ -78,7 +80,8 @@ private fun EntryForm(app: AppController, form: BodyForm) {
         TapButton(
             "Save measurement",
             onClick = {
-                val parsed = BodyMetric.entries.associateWith { metric -> fields.getValue(metric).value.trim().let { it to it.replace(',', '.').toFiniteDoubleOrNull() } }
+                val date = form.date.text.trim().toString()
+                val parsed = BodyMetric.entries.associateWith { metric -> fields.getValue(metric).text.trim().toString().let { it to it.replace(',', '.').toFiniteDoubleOrNull() } }
                 val bad = parsed.entries.firstOrNull { (_, v) -> v.first.isNotEmpty() && v.second == null }
                 form.error = when {
                     IsoDate.epochDay(date) == null -> "The date must look like 2026-12-21."
@@ -90,11 +93,11 @@ private fun EntryForm(app: AppController, form: BodyForm) {
                     fun value(metric: BodyMetric) = parsed.getValue(metric).second
                     app.saveBody(
                         BodyEntry(
-                            date = date.trim(), weightKg = value(BodyMetric.Weight), waistCm = value(BodyMetric.Waist),
+                            date = date, weightKg = value(BodyMetric.Weight), waistCm = value(BodyMetric.Waist),
                             shouldersCm = value(BodyMetric.Shoulders), chestCm = value(BodyMetric.Chest), armsCm = value(BodyMetric.Arms),
                         ),
                     )
-                    fields.values.forEach { it.value = "" }
+                    fields.values.forEach { it.clearText() }
                 }
             },
             modifier = Modifier.fillMaxWidth(), tag = "save-body", kind = ButtonKind.Primary,

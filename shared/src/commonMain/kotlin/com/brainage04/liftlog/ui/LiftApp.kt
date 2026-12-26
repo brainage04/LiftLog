@@ -107,7 +107,7 @@ fun LiftApp(environment: AppEnvironment, onFullyDrawn: () -> Unit = {}, onContro
 private fun Shell(environment: AppEnvironment, store: LiftStore, data: AppData, onFullyDrawn: () -> Unit, onController: (AppController) -> Unit) {
     val scope = rememberCoroutineScope()
     var tab by rememberSaveable { mutableStateOf(environment.startTab) }
-    val bodyForm = rememberSaveable(saver = BodyForm.Saver) { BodyForm() }
+    val bodyForm = rememberBodyForm()
     val app = remember(data) {
         AppController(scope, store, data, environment.alerter, environment.files, ::nowMillis, ::todayIso, tab)
     }

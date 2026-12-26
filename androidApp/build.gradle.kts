@@ -61,6 +61,12 @@ android {
     }
 }
 
+val checkTypedText by tasks.registering(Exec::class) {
+    description = "Fails when a text field would lose what was typed."
+    commandLine("python3", rootProject.file("check-typed-text.py"))
+}
+tasks.named("preBuild") { dependsOn(checkTypedText) }
+
 dependencies {
     implementation(project(":shared"))
     implementation(libs.androidx.activity.compose)
@@ -68,6 +74,7 @@ dependencies {
     implementation(libs.compose.ui)
 
     testImplementation(libs.compose.material3)
+    testImplementation(libs.compose.ui.test.junit4)
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
 }
