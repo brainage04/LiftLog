@@ -11,13 +11,13 @@ class BodyFormTest {
     private val form = BodyForm(TextFieldState(), emptyMap(), mutableStateOf(""), mutableStateOf(null)).apply { startAt("2026-12-24") }
 
     @Test
-    fun `an untouched date moves to the next day`() {
+    fun anUntouchedDateMovesToTheNextDay() {
         form.startAt("2026-12-25")
         assertEquals("2026-12-25", form.date.text.toString())
     }
 
     @Test
-    fun `an edited date stays`() {
+    fun anEditedDateStays() {
         for (typed in listOf("2026-12-2", "")) {
             form.date.setTextAndPlaceCursorAtEnd(typed)
             form.startAt("2026-12-25")
