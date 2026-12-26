@@ -65,7 +65,7 @@ class TypedTextTest {
     @Test
     fun aHalfTypedMeasurementComesBackInItsOwnFields() {
         node("liftlog.shell.tab.body").performClick()
-        node("liftlog.body.field.date").performTextReplacement("2026-12-2")
+        node("liftlog.body.field.date").performTextReplacement("2026-12-")
         node("liftlog.body.field.weight").performTextInput("82")
         node("liftlog.body.field.arms").performTextInput("36.5")
         node("liftlog.body.button.save-body").performScrollTo().performClick()
@@ -73,7 +73,7 @@ class TypedTextTest {
         closeAndRestore()
         node("liftlog.body.error").assertTextContains("The date must look like", substring = true)
         assertEquals("", node("liftlog.body.field.waist").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
-        node("liftlog.body.field.date").assertTextContains("2026-12-2")
+        node("liftlog.body.field.date").assertTextContains("2026-12-")
         node("liftlog.body.field.weight").assertTextContains("82")
         node("liftlog.body.field.arms").assertTextContains("36.5")
     }
