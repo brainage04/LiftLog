@@ -44,6 +44,9 @@ compose.desktop {
             targetFormats(TargetFormat.AppImage)
             packageName = "LiftLog"
             packageVersion = "1.0.0"
+            linux {
+                iconFile.set(layout.projectDirectory.file("src/main/resources/icon.png"))
+            }
         }
     }
 }
