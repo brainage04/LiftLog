@@ -51,6 +51,34 @@ class ProgressionTest {
     }
 
     @Test
+    fun `next target is blank for blank reps and prints a bare number without leading zeros`() {
+        assertEquals("", Progression.nextTarget(row(1, 1, 1, 20.0, "")))
+        assertEquals("Beat 11 reps", Progression.nextTarget(row(1, 1, 1, 20.0, "011")))
+        assertEquals("ADD WEIGHT", Progression.nextTarget(row(1, 1, 1, 20.0, "012")))
+        assertEquals("ADD WEIGHT", Progression.nextTarget(row(1, 1, 1, 20.0, "99999999999999999999")))
+    }
+
+    @Test
+    fun `rep text is digits and a plus only`() {
+        assertFalse(Reps.isCleanOnly("١٢"))
+        assertNull(Reps.parse("١٢"))
+        assertNull(Reps.parse("2+"))
+        assertNull(Reps.parse("2+4+1"))
+        assertNull(Reps.parse("2+-4"))
+        assertEquals(Reps(2, 4), Reps.parse(" 2 + 4 "))
+    }
+
+    @Test
+    fun `sets without a recorded weight never earn ADD WEIGHT`() {
+        val last = listOf(row(1, 1, 1, null, "12"), row(1, 3, 2, null, "12"), row(1, 5, 3, null, "12"))
+        val first = row(2, 1, 1, 20.0, "8")
+        val later = row(2, 3, 2, null, null)
+        val fill = Progression.prefill(last + first + later, later)
+        assertFalse(fill.addWeight)
+        assertEquals(20.0, fill.weightKg)
+    }
+
+    @Test
     fun `session 1 sets the baseline for the next Upper A`() {
         val data = withNewSession(Workout.UPPER_A, 4)
         val rows = data.session(4)
@@ -81,6 +109,24 @@ class ProgressionTest {
         val logged = base.copy(rows = base.rows.map { if (it == first) it.copy(weight = 22.5, reps = "9") else it })
         val second = logged.session(4).first { it.exercise == "Dumbbell floor press (or bench)" && it.set == 2 }
         assertEquals(22.5, Progression.prefill(logged.rows, second).weightKg)
+    }
+
+    @Test
+    fun `a later set copies the reps and negatives of the set just logged`() {
+        val base = withNewSession(Workout.UPPER_A, 4)
+        val pressFirst = base.session(4).first { it.exercise == "Dumbbell floor press (or bench)" && it.set == 1 }
+        val pressSecond = base.session(4).first { it.exercise == "Dumbbell floor press (or bench)" && it.set == 2 }
+        val afterPress = base.copy(rows = base.rows.map { if (it == pressFirst) it.copy(weight = 22.5, reps = "9") else it })
+        val pressFill = Progression.prefill(afterPress.rows, pressSecond)
+        assertEquals(22.5, pressFill.weightKg)
+        assertEquals(9, pressFill.reps)
+        val pullFirst = base.session(4).first { it.exercise == "Pull-up (banded)" && it.set == 1 }
+        val pullSecond = base.session(4).first { it.exercise == "Pull-up (banded)" && it.set == 2 }
+        val afterPull = base.copy(rows = base.rows.map { if (it == pullFirst) it.copy(weight = -20.0, reps = "4+3") else it })
+        val pullFill = Progression.prefill(afterPull.rows, pullSecond)
+        assertEquals(-20.0, pullFill.weightKg)
+        assertEquals(4, pullFill.reps)
+        assertEquals(3, pullFill.negatives)
     }
 
     @Test
@@ -150,5 +196,18 @@ class ProgressionTest {
         assertNotNull(point.bestOneRepMax)
         assertEquals("24 kg × 10", point.topSet)
         assertEquals(18.0 * 12 + 24.0 * 10 + 24.0 * 9, point.volumeKg)
+    }
+
+    @Test
+    fun `a lift without a 1RM still picks its best rep set`() {
+        val rows = listOf(
+            row(1, 1, 1, 0.0, "8", "Feet-elevated push-up", "8-15"),
+            row(1, 3, 2, 0.0, "15", "Feet-elevated push-up", "8-15"),
+            row(1, 5, 3, 0.0, "12", "Feet-elevated push-up", "8-15"),
+        ).reversed()
+        val point = Trends.forLift(rows, "Feet-elevated push-up").single()
+        assertNull(point.bestOneRepMax)
+        assertEquals("0 kg × 15", point.topSet)
+        assertEquals(0.0, point.volumeKg)
     }
 }

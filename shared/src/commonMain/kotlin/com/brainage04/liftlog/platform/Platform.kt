@@ -47,5 +47,5 @@ expect fun todayIso(): String
 /** Android: expose `testTag`s as UIAutomator resource-ids on this window root. Desktop: no-op. */
 expect fun androidx.compose.ui.Modifier.exposeTags(): androidx.compose.ui.Modifier
 
-/** Milliseconds since the epoch. */
-expect fun nowMillis(): Long
+/** Monotonic rest clock, independent of device date and time adjustments. */
+internal expect fun elapsedMillis(): Long

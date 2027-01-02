@@ -41,7 +41,8 @@ object BodyWeeks {
 
 /** One decimal place, no trailing `.0`. */
 fun format1(value: Double): String {
-    val tenths = (value * 10).roundToInt()
+    val scaled = value * 10
+    val tenths = if (scaled < 0) -(-scaled).roundToInt() else scaled.roundToInt()
     return if (tenths % 10 == 0) (tenths / 10).toString() else "${tenths / 10.0}"
 }
 

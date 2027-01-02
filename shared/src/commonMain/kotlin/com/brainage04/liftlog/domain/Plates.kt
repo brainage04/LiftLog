@@ -36,8 +36,11 @@ object Plates {
 
     /** Plates for one side, heaviest first, or null when [totalKg] cannot be built from the inventory. */
     fun perSide(totalKg: Double): List<Double>? {
-        if (totalKg < BAR_KG) return null
-        return loadouts[key((totalKg - BAR_KG) / 2)]
+        if (!totalKg.isFinite() || totalKg < BAR_KG) return null
+        val perSideKg = (totalKg - BAR_KG) / 2
+        val hundredths = key(perSideKg)
+        if (abs(perSideKg - hundredths / 100.0) > 1e-9) return null
+        return loadouts[hundredths]
     }
 
     /** `bar only`, `20 + 10 + 2.5`, or null. */
@@ -58,7 +61,7 @@ object Plates {
     fun badge(totalKg: Double): String {
         describe(totalKg)?.let { return if (it == "bar only") "Bar only" else "Per side: $it" }
         val (below, above) = neighbours(totalKg)
-        val options = listOfNotNull(below, above).filter { abs(it - totalKg) <= 2 * smallestJumpKg + 5 }
+        val options = listOfNotNull(below, above)
         return "Not loadable. Nearest: " + options.joinToString(" or ") { formatKg(it) }.ifEmpty { "none" }
     }
 }

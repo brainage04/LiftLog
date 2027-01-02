@@ -7,3 +7,5 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 
 @OptIn(ExperimentalComposeUiApi::class)
 actual fun Modifier.exposeTags(): Modifier = semantics { testTagsAsResourceId = true }
+
+internal actual fun elapsedMillis(): Long = android.os.SystemClock.elapsedRealtime()

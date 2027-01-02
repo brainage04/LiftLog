@@ -22,6 +22,7 @@ dependencies {
     implementation(libs.compose.runtime)
     implementation(libs.compose.ui)
     implementation(libs.coroutines.swing)
+    testImplementation(libs.junit)
 }
 
 // `-Pliftlog.aot=none` builds a plain jlink runtime. The default is the AOT cache (JEP 483) that the

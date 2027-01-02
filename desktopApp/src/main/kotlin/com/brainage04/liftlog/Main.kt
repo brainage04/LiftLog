@@ -32,6 +32,7 @@ import java.awt.Frame
 import java.awt.Toolkit
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -92,7 +93,28 @@ private fun defaultDataDir(): File {
     return File(base, "liftlog")
 }
 
-private val desktopFiles = object : FileGateway {
+internal class DesktopFiles(dataDir: File) : FileGateway {
+    private val journal = File(dataDir, DATA_FILE)
+
+    fun checkDestination(file: File) {
+        val path = file.canonicalFile
+        if (path == journal.canonicalFile ||
+            (journal.exists() && file.exists() && Files.isSameFile(file.toPath(), journal.toPath())) ||
+            (path.parentFile == journal.canonicalFile.parentFile && path.name.startsWith("liftlog.sync-conflict-") && path.extension == "json")
+        ) throw FileAccessException("Choose a workbook file, not the LiftLog journal or a conflict copy")
+    }
+
+    fun writeWorkbook(file: File, bytes: ByteArray) {
+        checkDestination(file)
+        val target = file.canonicalFile.toPath()
+        val temp = Files.createTempFile(target.parent, ".liftlog-", ".tmp")
+        try {
+            Files.write(temp, bytes)
+            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } finally {
+            Files.deleteIfExists(temp)
+        }
+    }
     override suspend fun pickWorkbook(): PickedFile? = withContext(Dispatchers.Default) {
         chooseFile("Import lifting-log.xlsx", FileDialog.LOAD, "")?.let { file ->
             try {
@@ -106,7 +128,7 @@ private val desktopFiles = object : FileGateway {
     override suspend fun saveWorkbook(suggestedName: String, bytes: ByteArray): String? = withContext(Dispatchers.Default) {
         chooseFile("Export lifting-log.xlsx", FileDialog.SAVE, suggestedName)?.let { file ->
             try {
-                file.writeBytes(bytes)
+                writeWorkbook(file, bytes)
             } catch (e: IOException) {
                 throw FileAccessException("Cannot write ${file.path}: ${e.message}", e)
             }
@@ -116,25 +138,30 @@ private val desktopFiles = object : FileGateway {
 
     private fun chooseFile(title: String, mode: Int, name: String): File? {
         val dialog = FileDialog(null as Frame?, title, mode)
-        dialog.file = name.ifEmpty { "*.xlsx" }
-        dialog.isVisible = true
-        val file = dialog.file ?: return null
-        return File(dialog.directory, file)
+        try {
+            dialog.file = name.ifEmpty { "*.xlsx" }
+            dialog.isVisible = true
+            return dialog.file?.let { File(dialog.directory, it) }
+        } finally {
+            dialog.dispose()
+        }
     }
 }
 
 /** `--export` and `--import` run without a window, for scripts and agents. */
 private fun runHeadless(parsed: Args) = runBlocking {
     val store = LiftStore(fileTextStore(parsed.dataDir.path, DATA_FILE))
+    val files = DesktopFiles(parsed.dataDir)
+    parsed.exportTo?.let(files::checkDestination)
     val data = store.load()
-    parsed.importFrom?.let { file ->
+    val current = parsed.importFrom?.let { file ->
         val result = store.importInto(data, file.inputStream().use { it.readAtMost(MAX_XLSX_BYTES) })
         store.save(result.data)
         println("Imported ${file.name}: ${result.added} new and ${result.updated} changed sets, ${result.conflicts} clashes")
-    }
+        result.data
+    } ?: data
     parsed.exportTo?.let { file ->
-        val current = if (parsed.importFrom != null) store.load() else data
-        file.writeBytes(store.exportBytes(current))
+        files.writeWorkbook(file, store.exportBytes(current))
         println("Exported ${current.rows.count { it.logged }} logged sets to ${file.path}")
     }
 }
@@ -155,11 +182,13 @@ fun main(args: Array<String>) {
             failHeadless(e)
         } catch (e: FileAccessException) {
             failHeadless(e)
+        } catch (e: IOException) {
+            failHeadless(e)
         }
         return
     }
     val training = System.getProperty(TRAINING_RUN_PROPERTY).toBoolean()
-    val environment = AppEnvironment(parsed.dataDir.path, alerter = { Toolkit.getDefaultToolkit().beep() }, files = desktopFiles, startTab = parsed.tab)
+    val environment = AppEnvironment(parsed.dataDir.path, alerter = { Toolkit.getDefaultToolkit().beep() }, files = DesktopFiles(parsed.dataDir), startTab = parsed.tab)
     application {
         val scope = rememberCoroutineScope()
         val icon = remember { BitmapPainter(useResource("icon.png", ::loadImageBitmap)) }

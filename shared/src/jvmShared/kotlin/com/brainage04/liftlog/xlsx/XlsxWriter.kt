@@ -16,6 +16,14 @@ object XlsxWriter {
     fun write(sheets: List<Sheet>): ByteArray {
         val strings = LinkedHashMap<String, Int>()
         val sheetXml = sheets.map { sheetXml(it, strings) }
+        var stringCount = 0
+        for (sheet in sheets) {
+            for (row in sheet.rows) {
+                for (cell in row) {
+                    if (cell.formula == null && cell.number == null && !cell.isBlank) stringCount++
+                }
+            }
+        }
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zip ->
             fun entry(name: String, content: String) {
@@ -28,7 +36,7 @@ object XlsxWriter {
             entry("xl/workbook.xml", workbook(sheets))
             entry("xl/_rels/workbook.xml.rels", workbookRels(sheets.size))
             entry("xl/styles.xml", STYLES)
-            entry("xl/sharedStrings.xml", sharedStrings(strings))
+            entry("xl/sharedStrings.xml", sharedStrings(strings, stringCount))
             sheetXml.forEachIndexed { index, xml -> entry("xl/worksheets/sheet${index + 1}.xml", xml) }
         }
         return out.toByteArray()
@@ -59,7 +67,12 @@ object XlsxWriter {
                 val ref = "${columnLetters(column)}${rowIndex + 1}"
                 when {
                     cell.formula != null -> {
-                        append("<c r=\"$ref\" t=\"str\"$style><f>${escape(cell.formula)}</f><v>${escape(cell.text.orEmpty())}</v></c>")
+                        val formula = escape(cell.formula)
+                        when {
+                            cell.text != null -> append("<c r=\"$ref\" t=\"str\"$style><f>$formula</f><v>${escape(cell.text)}</v></c>")
+                            cell.number != null -> append("<c r=\"$ref\"$style><f>$formula</f><v>${number(cell.number)}</v></c>")
+                            else -> append("<c r=\"$ref\" t=\"str\"$style><f>$formula</f><v></v></c>")
+                        }
                     }
                     cell.number != null -> append("<c r=\"$ref\"$style><v>${number(cell.number)}</v></c>")
                     else -> {
@@ -73,9 +86,9 @@ object XlsxWriter {
         append("</sheetData></worksheet>")
     }
 
-    private fun sharedStrings(strings: Map<String, Int>) = buildString {
+    private fun sharedStrings(strings: Map<String, Int>, count: Int) = buildString {
         append(XML_HEADER)
-        append("<sst xmlns=\"$MAIN_NS\" count=\"${strings.size}\" uniqueCount=\"${strings.size}\">")
+        append("<sst xmlns=\"$MAIN_NS\" count=\"$count\" uniqueCount=\"${strings.size}\">")
         strings.keys.forEach { append("<si><t xml:space=\"preserve\">${escape(it)}</t></si>") }
         append("</sst>")
     }

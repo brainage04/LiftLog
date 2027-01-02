@@ -44,7 +44,7 @@ object XlsxReader {
         if (bytes.size > MAX_XLSX_BYTES) throw ImportException("The file is larger than ${MAX_XLSX_BYTES / BYTES_PER_MIB} MiB, which is too big for a workout log")
         val parts = unzip(bytes)
         val workbook = parse(parts["xl/workbook.xml"] ?: throw ImportException("Not an .xlsx file: xl/workbook.xml is missing"))
-        if (elements(workbook, "workbookPr").any { it.getAttribute("date1904") in TRUE_VALUES }) {
+        if (elements(workbook, "workbookPr").any { it.getAttribute("date1904").trim().lowercase() in TRUE_VALUES }) {
             throw ImportException("The workbook uses the 1904 date system. Save it with the 1900 date system (Excel: File > Options > Advanced).")
         }
         val rels = parse(parts["xl/_rels/workbook.xml.rels"] ?: throw ImportException("Not an .xlsx file: xl/_rels/workbook.xml.rels is missing"))
@@ -159,69 +159,107 @@ object XlsxReader {
         return result
     }
 
-    private fun sharedStrings(root: Element): List<String> = elements(root, "si").map { si ->
-        // Rich text splits a string into runs; phonetic hints (rPh) are not part of the text.
-        buildString {
-            fun walk(node: Node) {
-                var child: Node? = node.firstChild
-                while (child != null) {
-                    if (child is Element) {
-                        if (child.tagName == "t") append(child.textContent) else if (child.tagName != "rPh") walk(child)
+    // Rich text splits a string into runs; phonetic hints (rPh) are not part of the text.
+    private fun sharedStrings(root: Element): List<String> = elements(root, "si").map(::richText)
+
+    private fun richText(element: Element): String = buildString {
+        fun walk(node: Node) {
+            var child: Node? = node.firstChild
+            while (child != null) {
+                if (child is Element) {
+                    when (child.tagName) {
+                        "t" -> append(child.textContent)
+                        "rPh" -> Unit
+                        else -> walk(child)
                     }
-                    child = child.nextSibling
                 }
+                child = child.nextSibling
             }
-            walk(si)
         }
+        walk(element)
     }
 
     private fun rows(sheet: Element, strings: List<String>, sheetName: String, budget: CellBudget): List<List<Cell>> {
-        val rows = ArrayList<List<Cell>>()
+        val byRow = HashMap<Int, List<Cell>>()
+        var lastRowNumber = 0
+        var maxRow = 0
         for (row in elements(sheet, "row")) {
-            val rowNumber = row.getAttribute("r").toIntOrNull() ?: (rows.size + 1)
+            val rawRow = row.getAttribute("r").trim()
+            val rowNumber = if (rawRow.isEmpty()) lastRowNumber + 1 else rawRow.toIntOrNull()
+                ?: throw ImportException("$sheetName has a bad row reference '$rawRow'")
+            if (rowNumber < 1) throw ImportException("$sheetName has a bad row reference '$rawRow'")
             if (rowNumber > MAX_ROWS) throw ImportException("$sheetName has a row beyond row $MAX_ROWS")
-            while (rows.size < rowNumber - 1) rows += emptyList<Cell>()
+            if (byRow.containsKey(rowNumber)) throw ImportException("$sheetName has more than one row $rowNumber")
+            lastRowNumber = rowNumber
             val cells = ArrayList<Cell>()
+            val seenColumns = HashSet<Int>()
             var nextColumn = 0
             for (c in children(row, "c")) {
-                val column = c.getAttribute("r").takeIf { it.isNotEmpty() }?.let(::columnIndex) ?: nextColumn
+                val rawCell = c.getAttribute("r").trim()
+                val column = if (rawCell.isEmpty()) nextColumn else columnIndex(rawCell)
+                    ?: throw ImportException("$sheetName row $rowNumber: bad cell reference '$rawCell'")
                 if (column >= MAX_COLUMNS) throw ImportException("$sheetName has a cell beyond column $MAX_COLUMNS")
-                while (cells.size < column) cells += Cell.BLANK
+                if (!seenColumns.add(column)) throw ImportException("$sheetName row $rowNumber: cell ${columnLetters(column)} appears twice")
+                while (cells.size <= column) cells += Cell.BLANK
                 if (++budget.used > MAX_CELLS) throw ImportException("The workbook has more than $MAX_CELLS cells")
-                cells += cell(c, strings, sheetName)
-                nextColumn = column + 1
+                val ref = if (rawCell.isNotEmpty()) rawCell else "${columnLetters(column)}$rowNumber"
+                cells[column] = cell(c, strings, sheetName, ref)
+                nextColumn = maxOf(nextColumn, column + 1)
             }
-            rows += cells
+            byRow[rowNumber] = cells
+            if (rowNumber > maxRow) maxRow = rowNumber
         }
-        return rows
+        return ArrayList<List<Cell>>(maxRow).apply {
+            for (rowNumber in 1..maxRow) add(byRow[rowNumber] ?: emptyList())
+        }
     }
 
-    private fun cell(c: Element, strings: List<String>, sheetName: String): Cell {
-        val value = cellValue(c, strings, sheetName)
+    private fun cell(c: Element, strings: List<String>, sheetName: String, ref: String): Cell {
+        val value = cellValue(c, strings, sheetName, ref)
         val formula = children(c, "f").firstOrNull()?.textContent?.takeIf { it.isNotBlank() }
         return if (formula == null) value else value.withFormula(formula)
     }
 
-    private fun cellValue(c: Element, strings: List<String>, sheetName: String): Cell {
+    private fun cellValue(c: Element, strings: List<String>, sheetName: String, ref: String): Cell {
         val type = c.getAttribute("t")
         val v = children(c, "v").firstOrNull()?.textContent
         return when (type) {
-            "s" -> Cell.text(strings.getOrNull(v?.toIntOrNull() ?: -1) ?: throw ImportException("$sheetName ${c.getAttribute("r")}: bad shared string index '$v'"))
-            "inlineStr" -> Cell.text(children(c, "is").firstOrNull()?.let { inline -> elements(inline, "t").joinToString("") { it.textContent } })
+            "s" -> Cell.text(strings.getOrNull(v?.trim()?.toIntOrNull() ?: -1) ?: throw ImportException("$sheetName $ref: bad shared string index '$v'"))
+            "inlineStr" -> Cell.text(children(c, "is").firstOrNull()?.let(::richText))
             "str" -> Cell.text(v)
-            "b" -> Cell.number(v?.toFiniteDoubleOrNull())
+            "b" -> Cell.number(v?.trim()?.toFiniteDoubleOrNull())
             "e" -> Cell.BLANK
-            else -> if (v.isNullOrBlank()) Cell.BLANK else Cell.number(v.toFiniteDoubleOrNull() ?: throw ImportException("$sheetName ${c.getAttribute("r")}: '$v' is not a number"))
+            "d" -> {
+                val raw = v?.trim()
+                Cell.text(if (raw != null && raw.length > 10 && (raw[10] == 'T' || raw[10] == 't')) raw.substring(0, 10) else raw)
+            }
+            else -> if (v.isNullOrBlank()) Cell.BLANK else Cell.number(v.trim().toFiniteDoubleOrNull() ?: throw ImportException("$sheetName $ref: '$v' is not a number"))
         }
     }
 
-    /** `A` is 0, `B` is 1, `AA` is 26. */
-    private fun columnIndex(ref: String): Int {
+    private fun columnLetters(index: Int): String {
+        var n = index
+        val letters = StringBuilder()
+        do {
+            letters.append('A' + n % 26)
+            n = n / 26 - 1
+        } while (n >= 0)
+        return letters.reverse().toString()
+    }
+
+    /** `A` is 0, `B` is 1, `AA` is 26; null when [ref] is not an A1-style reference. */
+    private fun columnIndex(ref: String): Int? {
         var index = 0
-        for (ch in ref) {
-            if (!ch.isLetter()) break
-            index = index * 26 + (ch.uppercaseChar() - 'A' + 1)
+        var i = 0
+        while (i < ref.length && ref[i].isLetter()) {
+            val ch = ref[i].uppercaseChar()
+            if (ch < 'A' || ch > 'Z') return null
+            if (index > MAX_COLUMNS) return MAX_COLUMNS
+            index = index * 26 + (ch - 'A' + 1)
+            i++
         }
-        return index - 1
+        if (i == 0) return null
+        for (j in i until ref.length) if (!ref[j].isDigit()) return null
+        return if (index > MAX_COLUMNS) MAX_COLUMNS else index - 1
     }
 }

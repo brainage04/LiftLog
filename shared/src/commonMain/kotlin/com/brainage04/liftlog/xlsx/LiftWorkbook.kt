@@ -48,6 +48,9 @@ object LiftWorkbook {
     private const val EXACT_INTEGER_LIMIT = 1e15
     private const val LAST_TIME_COLUMN = 8
     private const val NEXT_TARGET_COLUMN = 11
+    private const val EXCEL_SERIAL_OF_EPOCH = 25569
+    private const val EXCEL_FAKE_LEAP_DAY = 60L
+    private const val EXCEL_SERIAL_LIMIT = 2958466.0
 
     fun export(data: AppData): List<Sheet> = listOf(planSheet(data.plan), logSheet(data.rows), bodySheet(data.body))
 
@@ -100,6 +103,8 @@ object LiftWorkbook {
      */
     private fun keptOrStandard(kept: KeptCell?, line: Int, standard: Cell): Cell = when {
         kept == null -> standard
+        kept.formula != null && kept.number != null ->
+            if (kept.line == line) Cell.number(kept.number).withFormula(kept.formula) else Cell.number(kept.number)
         kept.number != null -> Cell.number(kept.number)
         kept.formula == null -> if (kept.value == standard.text) standard else Cell.text(kept.value)
         kept.line == line -> Cell.formula(kept.formula, kept.value)
@@ -152,10 +157,14 @@ object LiftWorkbook {
             row.size >= PLAN_HEADER.size && PLAN_HEADER.indices.all { normalise(row[it].asText()) == normalise(PLAN_HEADER[it]) }
         }
         if (headerIndex < 0) throw ImportException("The $PLAN_SHEET sheet has no header row ${PLAN_HEADER.joinToString(", ")}")
-        val title = sheet.rows.firstOrNull()?.firstOrNull()?.asText().orEmpty()
-        val info = sheet.rows.subList(1, headerIndex)
-            .filter { row -> row.firstOrNull()?.asText()?.isNotBlank() == true }
-            .map { row -> InfoLine(row[0].asText(), row.getOrNull(1)?.asText().orEmpty()) }
+        val title = if (headerIndex > 0) sheet.rows.firstOrNull()?.firstOrNull()?.asText().orEmpty() else ""
+        val info = if (headerIndex > 1) {
+            sheet.rows.subList(1, headerIndex)
+                .filter { row -> row.firstOrNull()?.asText()?.isNotBlank() == true }
+                .map { row -> InfoLine(row[0].asText(), row.getOrNull(1)?.asText().orEmpty()) }
+        } else {
+            emptyList()
+        }
         val exercises = ArrayList<PlanExercise>()
         var end = sheet.rows.size
         for (index in headerIndex + 1 until sheet.rows.size) {
@@ -215,18 +224,27 @@ object LiftWorkbook {
         val rows = ArrayList<LogRow>()
         val seen = HashSet<Pair<Int, Int>>()
         val sets = HashSet<Triple<Int, String, Int>>()
+        val sessionWorkouts = HashMap<Int, Workout>()
         for (index in 1 until sheet.rows.size) {
             val row = sheet.rows[index]
-            if ((0..7).all { row.cellAt(it).isBlank }) continue
+            // Computed columns (Last Time and Next Target) carry formulas in empty rows too; any typed data in the row is not empty.
+            if ((0..7).all { row.cellAt(it).isBlank } && row.cellAt(9).isBlank && row.cellAt(10).isBlank && row.cellAt(12).isBlank) continue
             val line = index + 1
             val where = "$LOG_SHEET row $line"
             val workoutText = row.cellAt(2).asText()
             val workout = Workout.fromLabel(workoutText) ?: throw ImportException("$where: Workout '$workoutText' is not Upper A, Upper B or Lower")
             val session = row.cellAt(0).asInt("$where Session #")
+            if (session < 1) throw ImportException("$where: Session # must be at least 1")
+            sessionWorkouts[session]?.let { previous ->
+                if (previous != workout) throw ImportException("$where: Session $session is ${previous.label} on an earlier row and ${workout.label} here")
+            }
+            sessionWorkouts[session] = workout
             val step = row.cellAt(3).asInt("$where Step")
+            if (step < 1) throw ImportException("$where: Step must be at least 1")
             if (!seen.add(session to step)) throw ImportException("$where: Session $session step $step appears twice")
             val exercise = row.cellAt(5).asText().trim().also { if (it.isEmpty()) throw ImportException("$where: Exercise is blank") }
             val set = row.cellAt(6).asInt("$where Set")
+            if (set < 1) throw ImportException("$where: Set must be at least 1")
             if (!sets.add(Triple(session, exercise, set))) throw ImportException("$where: Session $session lists $exercise set $set twice")
             val target = row.cellAt(7).asText().trim()
             rows += LogRow(
@@ -257,7 +275,7 @@ object LiftWorkbook {
         cell.formula == null && cell.text == EMPTY_FORMULA_TEXT -> null
         cell.formula == null -> KeptCell(exactText(cell), number = cell.number)
         cell.formula.trim().removePrefix("=") == standardFormula -> null
-        else -> KeptCell(exactText(cell), cell.formula, line)
+        else -> KeptCell(exactText(cell), cell.formula, line, number = cell.number)
     }
 
     /** The cell as text without the kilogram rounding of [asText]. */
@@ -265,6 +283,14 @@ object LiftWorkbook {
         cell.text ?: cell.number?.let { if (it == floor(it) && abs(it) < EXACT_INTEGER_LIMIT) it.toLong().toString() else it.toString() } ?: ""
 
     private fun readBody(sheet: Sheet): List<BodyEntry> {
+        val header = sheet.rows.firstOrNull() ?: return emptyList()
+        if (sheet.rows.all { row -> (0..6).all { row.cellAt(it).isBlank } }) return emptyList()
+        for (column in BODY_HEADER.indices) {
+            val found = header.cellAt(column).asText()
+            if (normalise(found) != normalise(BODY_HEADER[column])) {
+                throw ImportException("$BODY_SHEET column ${columnName(column)} is '$found', expected '${BODY_HEADER[column]}'")
+            }
+        }
         val entries = ArrayList<BodyEntry>()
         for (index in 1 until sheet.rows.size) {
             val row = sheet.rows[index]
@@ -294,11 +320,11 @@ object LiftWorkbook {
     fun merge(app: AppData, imported: ImportedWorkbook): MergeResult {
         val sessions = LinkedHashMap<Int, List<LogRow>>()
         app.rows.groupBy { it.session }.forEach { (session, rows) -> sessions[session] = rows.sortedBy { it.step } }
-        val taken = HashSet<Int>()
         var added = 0
         var updated = 0
         var conflicts = 0
         for ((session, fileRows) in imported.rows.groupBy { it.session }) {
+            validateFileSession(session, fileRows)
             val mine = sessions[session].orEmpty()
             val sortedFile = fileRows.sortedBy { it.step }
             val mismatch = firstMismatch(mine, sortedFile, openSession = session == app.active)
@@ -306,7 +332,6 @@ object LiftWorkbook {
                 mine.isEmpty() -> {
                     sessions[session] = sortedFile
                     added += sortedFile.count { it.logged }
-                    taken += session
                 }
                 mismatch == null -> {
                     val byStep = mine.associateBy { it.step }.toMutableMap()
@@ -329,12 +354,10 @@ object LiftWorkbook {
                         }
                     }
                     sessions[session] = byStep.values.sortedBy { it.step }
-                    taken += session
                 }
                 mine.none { it.logged } && session != app.active -> {
                     sessions[session] = sortedFile
                     added += sortedFile.count { it.logged }
-                    taken += session
                 }
                 sortedFile.none { it.logged } -> Unit
                 else -> throw ImportException(
@@ -356,16 +379,32 @@ object LiftWorkbook {
                 )
             }
         }
-        val setsTaken = imported.rows.filter { it.logged && it.session in taken }.map { it.session }.toSet()
+        val loggedSessions = sessions.filterValues { rows -> rows.any { it.logged } }.keys
         val importedDates = imported.body.map { it.date }.toSet()
         val body = (app.body.filter { it.date !in importedDates } + imported.body).sortedBy { it.date }
         val data = app.copy(
             plan = plan,
             rows = sessions.toSortedMap().values.flatten(),
             body = body,
-            finished = app.finished + (setsTaken - setOfNotNull(app.active)),
+            finished = app.finished + (loggedSessions - setOfNotNull(app.active)),
         )
         return MergeResult(data, added, updated, conflicts)
+    }
+
+    private fun validateFileSession(session: Int, rows: List<LogRow>) {
+        if (session < 1) throw ImportException("Session $session is not a valid session number")
+        val workouts = rows.map { it.workout }.distinct()
+        if (workouts.size > 1) {
+            throw ImportException("Session $session lists different workouts in the file: ${workouts.joinToString { it.label }}")
+        }
+        val steps = HashSet<Int>()
+        val sets = HashSet<Pair<String, Int>>()
+        for (row in rows) {
+            if (row.step < 1) throw ImportException("Session $session step ${row.step} is not a positive step")
+            if (row.set < 1) throw ImportException("Session $session lists ${row.exercise} set ${row.set}, which is not a positive set")
+            if (!steps.add(row.step)) throw ImportException("Session $session lists step ${row.step} twice")
+            if (!sets.add(row.exercise to row.set)) throw ImportException("Session $session lists ${row.exercise} set ${row.set} twice")
+        }
     }
 
     private fun identity(row: LogRow) = listOf(row.workout, row.pair, row.exercise, row.set)
@@ -406,19 +445,35 @@ object LiftWorkbook {
 
     private fun Cell.asText(): String = text ?: number?.let(::formatKg) ?: ""
 
-    private fun Cell.asDouble(where: String): Double =
-        number ?: text?.trim()?.toFiniteDoubleOrNull() ?: throw ImportException("$where '${asText()}' is not a number")
+    private fun Cell.asDouble(where: String): Double {
+        val value = number ?: text?.trim()?.toFiniteDoubleOrNull() ?: throw ImportException("$where '${asText()}' is not a number")
+        if (!value.isFinite()) throw ImportException("$where '${exactText(this)}' is not a number")
+        return value
+    }
 
     private fun Cell.asInt(where: String): Int {
         val value = asDouble(where)
-        if (value != floor(value)) throw ImportException("$where '${asText()}' is not a whole number")
+        if (value != floor(value) || value < Int.MIN_VALUE.toDouble() || value > Int.MAX_VALUE.toDouble()) {
+            throw ImportException("$where '${exactText(this)}' is not a whole number")
+        }
         return value.toInt()
     }
 
     private fun Cell.asDate(where: String): String? = when {
         isBlank -> null
-        number != null -> IsoDate.fromExcelSerial(number)
+        number != null -> excelDate(this, number, where)
         else -> text!!.trim().also { if (IsoDate.epochDay(it) == null) throw ImportException("$where '$it' is not a yyyy-MM-dd date") }
+    }
+
+    /** Excel's 1900 date system counts 1900-01-01 as 1 and includes a fictitious 1900-02-29 at 60. */
+    private fun excelDate(cell: Cell, serial: Double, where: String): String {
+        if (!serial.isFinite() || serial < 1.0 || serial >= EXCEL_SERIAL_LIMIT) {
+            throw ImportException("$where '${exactText(cell)}' is not a yyyy-MM-dd date")
+        }
+        val day = floor(serial).toLong()
+        if (day == EXCEL_FAKE_LEAP_DAY) throw ImportException("$where '${exactText(cell)}' is not a yyyy-MM-dd date")
+        val offset = if (day < EXCEL_FAKE_LEAP_DAY) EXCEL_SERIAL_OF_EPOCH - 1 else EXCEL_SERIAL_OF_EPOCH
+        return IsoDate.fromEpochDay(day - offset)
     }
 
     private fun Cell.asReps(where: String): String? {

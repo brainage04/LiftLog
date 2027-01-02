@@ -16,7 +16,7 @@ data class Prefill(
     val addWeight: Boolean,
     /** The set to beat: last session's set at its working weight, preferring the same set number. Shown as `Last time`. */
     val lastTime: LogRow?,
-    /** Negatives to repeat on a band lift, from `lastTime`. */
+    /** Negatives to repeat on a band lift, copied from the previous set today or else from `lastTime`. */
     val negatives: Int = 0,
 )
 
@@ -52,8 +52,8 @@ object Progression {
     fun hitTopOnAllSets(sessionRows: List<LogRow>, plannedSets: Set<Int>): Boolean =
         plannedSets.isNotEmpty() && plannedSets.all { set -> sessionRows.any { it.set == set } } && sessionRows.all { row ->
             val top = RepRange.parse(row.target)?.high ?: return@all false
-            val reps = if (Reps.isCleanOnly(row.reps)) row.reps!!.trim().toIntOrNull() else null
-            reps != null && reps >= top
+            val reps = if (Reps.isCleanOnly(row.reps)) row.reps!!.trim().toLongOrNull() ?: Long.MAX_VALUE else null
+            reps != null && reps >= top.toLong()
         }
 
     /** Fields for [row], using everything logged before it. */
@@ -70,11 +70,13 @@ object Progression {
         }
         val lastReps = Reps.parse(lastTime?.reps)
         val plannedSets = rows.filter { it.session == row.session && it.exercise == row.exercise }.map { it.set }.toSet()
-        val hitTop = hitTopOnAllSets(lastSession, plannedSets)
+        val hitTop = working != null && hitTopOnAllSets(lastSession, plannedSets)
         // A fixed weight across the sets of a pair means no plate swaps, so later sets copy the set before.
         earlierToday.maxByOrNull { it.step }?.let { prev ->
-            val reps = if (hitTop) low else lastReps?.clean ?: Reps.parse(prev.reps)?.clean ?: low
-            return Prefill(prev.weight ?: startingWeight(kind), reps, hitTop, lastTime, if (hitTop) 0 else lastReps?.negatives ?: 0)
+            val prevReps = Reps.parse(prev.reps)
+            val reps = if (hitTop) low else prevReps?.clean ?: lastReps?.clean ?: low
+            val negatives = if (hitTop) 0 else prevReps?.negatives ?: lastReps?.negatives ?: 0
+            return Prefill(prev.weight ?: startingWeight(kind), reps, hitTop, lastTime, negatives)
         }
         if (working == null) return Prefill(startingWeight(kind), low, addWeight = false, lastTime = null)
         if (hitTop) return Prefill(raised(kind, working), low, addWeight = true, lastTime = lastTime)
@@ -83,14 +85,11 @@ object Progression {
 
     /** `ADD WEIGHT`, `Beat 11 reps` or `Build clean reps`: the same rule as the spreadsheet's Next Target column. */
     fun nextTarget(row: LogRow): String {
-        val reps = row.reps ?: return ""
+        val reps = row.reps?.trim()?.takeIf { it.isNotEmpty() } ?: return ""
+        if (!Reps.isCleanOnly(reps)) return "Build clean reps"
+        val count = reps.toLongOrNull() ?: Long.MAX_VALUE
         val top = RepRange.parse(row.target)?.high
-        val clean = Reps.isCleanOnly(reps)
-        return when {
-            clean && top != null && (reps.trim().toIntOrNull() ?: 0) >= top -> "ADD WEIGHT"
-            clean -> "Beat ${reps.trim()} reps"
-            else -> "Build clean reps"
-        }
+        return if (top != null && count >= top.toLong()) "ADD WEIGHT" else "Beat ${if (count == Long.MAX_VALUE) reps else count.toString()} reps"
     }
 
     /** Epley estimate of a one-rep max, for sets with weight on the bar and at least one clean rep. */
@@ -118,12 +117,18 @@ object Trends {
             .groupBy { it.session }
             .toSortedMap()
             .map { (session, sets) ->
-                val best = sets.maxByOrNull { Progression.estimatedOneRepMax(it.weight ?: 0.0, Reps.parse(it.reps)?.clean ?: 0) ?: -1.0 }
+                val ordered = sets.sortedBy { it.step }
+                fun estimate(row: LogRow) = Progression.estimatedOneRepMax(row.weight ?: 0.0, Reps.parse(row.reps)?.clean ?: 0)
+                val best = ordered.maxWithOrNull(
+                    compareBy<LogRow> { estimate(it) ?: -1.0 }
+                        .thenBy { Reps.parse(it.reps)?.clean ?: 0 }
+                        .thenBy { Reps.parse(it.reps)?.negatives ?: 0 },
+                )
                 LiftPoint(
                     session = session,
-                    date = sets.firstNotNullOfOrNull { it.date },
-                    bestOneRepMax = best?.let { Progression.estimatedOneRepMax(it.weight ?: 0.0, Reps.parse(it.reps)?.clean ?: 0) },
-                    volumeKg = sets.sumOf(Progression::volume),
+                    date = ordered.firstNotNullOfOrNull { it.date },
+                    bestOneRepMax = best?.let { estimate(it) },
+                    volumeKg = ordered.sumOf(Progression::volume),
                     topSet = best?.let { "${formatKg(it.weight ?: 0.0)} kg × ${it.reps}" } ?: "",
                 )
             }

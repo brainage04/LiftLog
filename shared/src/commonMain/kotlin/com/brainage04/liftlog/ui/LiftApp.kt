@@ -38,6 +38,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import com.brainage04.liftlog.app.AppController
 import com.brainage04.liftlog.app.DATA_FILE
 import com.brainage04.liftlog.app.LiftStore
+import com.brainage04.liftlog.app.RestTimer
 import com.brainage04.liftlog.app.StorageException
 import com.brainage04.liftlog.app.Tab
 import com.brainage04.liftlog.model.AppData
@@ -54,7 +56,7 @@ import com.brainage04.liftlog.platform.Alerter
 import com.brainage04.liftlog.platform.FileGateway
 import com.brainage04.liftlog.platform.exposeTags
 import com.brainage04.liftlog.platform.fileTextStore
-import com.brainage04.liftlog.platform.nowMillis
+import com.brainage04.liftlog.platform.elapsedMillis
 import com.brainage04.liftlog.platform.todayIso
 import kotlinx.coroutines.delay
 
@@ -108,9 +110,18 @@ private fun Shell(environment: AppEnvironment, store: LiftStore, data: AppData, 
     val scope = rememberCoroutineScope()
     var tab by rememberSaveable { mutableStateOf(environment.startTab) }
     val bodyForm = rememberBodyForm()
-    val app = remember(data) {
-        AppController(scope, store, data, environment.alerter, environment.files, ::nowMillis, ::todayIso, tab)
-    }
+    fun controller() = AppController(scope, store, data, environment.alerter, environment.files, ::elapsedMillis, ::todayIso, tab)
+    // Recreate the controller from disk. Only the local countdown belongs in activity state.
+    val app = rememberSaveable(data, saver = Saver<AppController, LongArray>(
+        save = { app ->
+            app.rest?.let { timer ->
+                longArrayOf(checkNotNull(app.data.active).toLong(), timer.endsAtMs, timer.totalMs, if (timer.alerted) 1L else 0L)
+            }
+        },
+        restore = { saved ->
+            controller().apply { restoreRest(saved[0].toInt(), RestTimer(saved[1], saved[2], saved[3] == 1L)) }
+        },
+    )) { controller() }
     LaunchedEffect(app.tab) { tab = app.tab }
     LaunchedEffect(app) {
         onController(app)
