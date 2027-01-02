@@ -53,6 +53,10 @@ LiftLog --import FILE.xlsx
 
 Data lives in `$XDG_DATA_HOME/liftlog/liftlog.json`, or `~/.local/share/liftlog/liftlog.json`. On Android it is the app's private files directory. A data file that cannot be read is reported and never overwritten. `--export` and `--import` run without a window.
 
+If another window or a sync tool changes or removes the journal after it opens, saving stops rather than replacing the other copy. The same applies while a `liftlog.sync-conflict-*.json` file is present. Export your unsaved sets to a separate workbook, back up and reconcile the journal copies, then reopen the app and import the workbook. This is not live sync: avoid simultaneous edits on different devices. Desktop export refuses to write over the journal, including links to it.
+
+Rest alerts use the device's elapsed time. Turning the phone or changing tabs keeps the deadline. The app plays a tone and vibrates when available; it does not schedule a system alarm or a notification after the app closes.
+
 ## Build and test
 
 ```

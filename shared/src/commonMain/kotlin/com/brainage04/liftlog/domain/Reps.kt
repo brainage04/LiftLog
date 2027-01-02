@@ -30,14 +30,15 @@ data class Reps(val clean: Int, val negatives: Int) {
         fun parse(text: String?): Reps? {
             if (text == null) return null
             val parts = text.trim().split('+')
-            if (parts.size > 2) return null
-            val clean = parts[0].trim().toIntOrNull() ?: return null
-            val negatives = if (parts.size == 2) parts[1].trim().toIntOrNull() ?: return null else 0
-            if (clean < 0 || negatives < 0) return null
+            if (parts.size !in 1..2) return null
+            fun count(part: String): Int? =
+                part.trim().takeIf { it.isNotEmpty() && it.all { ch -> ch in '0'..'9' } }?.toIntOrNull()
+            val clean = count(parts[0]) ?: return null
+            val negatives = if (parts.size == 2) count(parts[1]) ?: return null else 0
             return Reps(clean, negatives)
         }
 
         /** True for a bare whole number: the only kind that counts toward ADD WEIGHT. */
-        fun isCleanOnly(text: String?): Boolean = text != null && text.trim().let { it.isNotEmpty() && it.all(Char::isDigit) }
+        fun isCleanOnly(text: String?): Boolean = text != null && text.trim().let { it.isNotEmpty() && it.all { ch -> ch in '0'..'9' } }
     }
 }

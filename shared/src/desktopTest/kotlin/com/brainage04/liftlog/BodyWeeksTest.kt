@@ -36,4 +36,12 @@ class BodyWeeksTest {
         assertEquals("+0.3", formatSigned1(0.3))
         assertEquals("-1.5", formatSigned1(-1.5))
     }
+
+    @Test
+    fun `negative numbers round half away from zero`() {
+        assertEquals("-75.4", format1(-75.35))
+        assertEquals("-0.3", format1(-0.25))
+        assertEquals("-0.2", format1(-0.24))
+        assertEquals("0", format1(-0.04))
+    }
 }

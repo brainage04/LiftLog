@@ -111,6 +111,47 @@ class JournalTest {
     }
 
     @Test
+    fun `a round only rests once every exercise in it is logged even out of order`() {
+        val data = Journal.start(withNewSession(Workout.UPPER_B, 2))
+        val secondFirst = Journal.log(data, 2, 25.0, "12", "", "2026-12-23")
+        assertNull(secondFirst.restSeconds)
+        val editedSecond = Journal.log(secondFirst.data, 2, 26.0, "13", "", "2026-12-23")
+        assertNull(editedSecond.restSeconds)
+        val first = Journal.log(editedSecond.data, 1, 40.0, "8", "", "2026-12-23")
+        assertEquals(60, first.restSeconds)
+        val fixedSecond = Journal.log(first.data, 2, 26.0, "12", "", "2026-12-23")
+        assertNull(fixedSecond.restSeconds)
+        val fixedFirst = Journal.log(first.data, 1, 41.0, "8", "", "2026-12-23")
+        assertNull(fixedFirst.restSeconds)
+    }
+
+    @Test
+    fun `starting an unlogged session rebuilds plan order and targets and keeps typed values`() {
+        val base = SampleLog.initial()
+        val planned = Journal.buildSession(base.plan, Workout.UPPER_B, 2)
+        val first = planned.first()
+        val reordered = planned.reversed().mapIndexed { index, row ->
+            val typed = row.exercise == first.exercise && row.set == first.set
+            row.copy(step = index + 1, weight = if (typed) 42.0 else null, notes = if (typed) "keep" else "")
+        }
+        val changedPlan = base.plan.copy(exercises = base.plan.exercises.map {
+            if (it.workout == Workout.UPPER_B && it.name == first.exercise) it.copy(repRange = "5-8") else it
+        })
+        val started = Journal.start(base.copy(plan = changedPlan, rows = base.rows + reordered))
+        val rebuilt = started.session(2)
+        assertEquals(planned.map { it.step to (it.exercise to it.set) }, rebuilt.map { it.step to (it.exercise to it.set) })
+        val kept = rebuilt.first { it.exercise == first.exercise && it.set == first.set }
+        assertEquals("5-8", kept.target)
+        assertEquals(42.0, kept.weight)
+        assertEquals("keep", kept.notes)
+    }
+
+    @Test
+    fun `an empty pair is not complete`() {
+        assertFalse(Journal.pairComplete(emptyList(), "A"))
+    }
+
+    @Test
     fun `after the last set nothing is left to focus`() {
         var data = Journal.start(withNewSession(Workout.UPPER_B, 2))
         var next: Int? = 1

@@ -69,8 +69,10 @@ class AppController(
         private set
     var summary by mutableStateOf<SessionSummary?>(null)
         private set
-    var status by mutableStateOf<String?>(null)
-        private set
+    private var notice by mutableStateOf<String?>(null)
+    private var saveError by mutableStateOf<String?>(null)
+    val status: String?
+        get() = saveError?.let { error -> notice?.let { "$error\n$it" } ?: error } ?: notice
 
     private val saves = Channel<AppData>(Channel.CONFLATED)
 
@@ -79,8 +81,9 @@ class AppController(
             for (snapshot in saves) {
                 try {
                     store.save(snapshot)
+                    saveError = null
                 } catch (e: FileAccessException) {
-                    status = "Could not save: ${e.message}. The next change tries again."
+                    saveError = "Could not save: ${e.message}. The next change tries again."
                 }
             }
         }
@@ -102,7 +105,7 @@ class AppController(
         try {
             update(Journal.start(data))
         } catch (e: SessionException) {
-            status = e.message
+            notice = e.message
             return
         }
         finishAfterPairA = false
@@ -145,8 +148,8 @@ class AppController(
         val outcome = Journal.log(data, row.step, draft.weightKg, reps, row.notes, today())
         update(outcome.data)
         outcome.restSeconds?.let { seconds ->
-            val now = clock()
-            rest = RestTimer(now + seconds * MILLIS, seconds * MILLIS)
+            nowMs = clock()
+            rest = RestTimer(nowMs + seconds * MILLIS, seconds * MILLIS)
         }
         val rows = activeRows
         if (finishAfterPairA && Journal.pairComplete(rows, FIRST_PAIR)) {
@@ -184,12 +187,17 @@ class AppController(
 
     // ---- rest timer ----
 
+    internal fun restoreRest(session: Int, timer: RestTimer) {
+        if (session == data.active && timer.remainingMs(nowMs) <= timer.totalMs) rest = timer
+    }
+
     fun skipRest() {
         rest = null
     }
 
     fun extendRest() {
-        rest = rest?.extended(REST_EXTENSION_SECONDS, clock())
+        nowMs = clock()
+        rest = rest?.extended(REST_EXTENSION_SECONDS, nowMs)
     }
 
     /** Called a few times a second while the rest card is on screen. Fires the zero alert once. */
@@ -197,8 +205,8 @@ class AppController(
         nowMs = clock()
         val timer = rest ?: return
         if (!timer.alerted && timer.remainingMs(nowMs) == 0L) {
-            alerter.restDone()
             rest = timer.withAlert()
+            alerter.restDone()
         }
     }
 
@@ -223,7 +231,7 @@ class AppController(
 
     fun importWorkbook() {
         scope.launch {
-            status = try {
+            notice = try {
                 val picked = files.pickWorkbook() ?: return@launch
                 val result = store.importInto(data, picked.bytes)
                 update(result.data)
@@ -240,9 +248,10 @@ class AppController(
 
     fun exportWorkbook() {
         scope.launch {
-            status = try {
-                val where = files.saveWorkbook(EXPORT_FILE_NAME, store.exportBytes(data)) ?: return@launch
-                "Exported ${data.rows.count { it.logged }} logged sets to $where"
+            notice = try {
+                val snapshot = data
+                val where = files.saveWorkbook(EXPORT_FILE_NAME, store.exportBytes(snapshot)) ?: return@launch
+                "Exported ${snapshot.rows.count { it.logged }} logged sets to $where"
             } catch (e: FileAccessException) {
                 "Export failed: ${e.message}"
             }
@@ -250,6 +259,7 @@ class AppController(
     }
 
     fun dismissStatus() {
-        status = null
+        notice = null
+        saveError = null
     }
 }

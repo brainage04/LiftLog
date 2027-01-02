@@ -70,24 +70,41 @@ object Journal {
     }
 
     /**
-     * Opens the next session. A session with no logged set whose sets differ from the plan, such as one a trimmed file brought in,
-     * is rebuilt from the plan first, keeping the typed values of every set the plan has, so a pair never loses its second exercise.
+     * Opens the next session. A session with no logged set is rebuilt from the plan by pair, exercise and set number,
+     * keeping the typed values of every set the plan has, so a pair never loses its second exercise and row order stays in step order.
      * A set the plan does not have that holds typed values is refused instead of deleted.
      */
     fun start(data: AppData): AppData {
         val next = upNext(data)
+        val current = data.rows.filter { it.session == next.session }
         val existing = sessionRows(data, next.session)
         if (existing.any { it.logged }) return data.copy(active = next.session)
         val planned = buildSession(data.plan, next.workout, next.session)
-        require(planned.isNotEmpty()) { "The plan has no exercises for ${next.workout.label}" }
-        val plannedSets = planned.map(::identity).toSet()
-        if (existing.isNotEmpty() && existing.map(::identity).toSet() == plannedSets) return data.copy(active = next.session)
+        if (planned.isEmpty()) throw SessionException("The plan has no exercises for ${next.workout.label}")
         strayTypedSet(data.plan, existing)?.let {
             throw SessionException("Session ${next.session} has ${it.exercise} set ${it.set} with typed values, and the plan has no such set.")
         }
         val typed = existing.associateBy(::identity)
-        val rows = planned.map { row -> typed[identity(row)]?.copy(step = row.step) ?: row }
-        return data.copy(rows = data.rows.filter { it.session != next.session } + rows, active = next.session)
+        val rows = planned.map { planRow ->
+            val old = typed[identity(planRow)] ?: return@map planRow
+            planRow.copy(
+                date = old.date,
+                weight = old.weight,
+                notes = old.notes,
+                lastTime = old.lastTime,
+                nextTarget = old.nextTarget,
+            )
+        }
+        if (rows == current) return data.copy(active = next.session)
+        val others = data.rows.filter { it.session != next.session }
+        val firstIndex = data.rows.indexOfFirst { it.session == next.session }
+        val newRows = if (firstIndex < 0) {
+            others + rows
+        } else {
+            val before = data.rows.take(firstIndex).count { it.session != next.session }
+            others.take(before) + rows + others.drop(before)
+        }
+        return data.copy(rows = newRows, active = next.session)
     }
 
     fun firstUnlogged(rows: List<LogRow>, after: Int = 0): LogRow? =
@@ -105,14 +122,18 @@ object Journal {
         val rows = sessionRows(data, session)
         val row = rows.firstOrNull { it.step == step } ?: error("Session $session has no step $step")
         val round = rows.filter { it.pair == row.pair && it.set == row.set }
-        val closesRound = !row.logged && round.maxOf { it.step } == row.step
-        val updated = row.copy(date = today, weight = weightKg, reps = reps.trim().ifEmpty { null }, notes = notes, nextTarget = null)
+        val newReps = reps.trim().ifEmpty { null }
+        val closesRound = !row.logged && newReps != null && round.all { it.step == row.step || it.logged }
+        val updated = row.copy(date = today, weight = weightKg, reps = newReps, notes = notes, nextTarget = null)
         val newData = data.copy(rows = data.rows.map { if (it.session == session && it.step == step) updated else it })
         val after = sessionRows(newData, session)
         return LogOutcome(newData, if (closesRound) restSeconds(round) else null, firstUnlogged(after, step)?.step)
     }
 
-    fun pairComplete(rows: List<LogRow>, pair: String): Boolean = rows.filter { it.pair == pair }.all { it.logged }
+    fun pairComplete(rows: List<LogRow>, pair: String): Boolean {
+        val inPair = rows.filter { it.pair == pair }
+        return inPair.isNotEmpty() && inPair.all { it.logged }
+    }
 
     fun loggedCount(rows: List<LogRow>): Int = rows.count { it.logged }
 

@@ -5,11 +5,14 @@ object IsoDate {
     private const val EXCEL_SERIAL_OF_EPOCH = 25569
 
     fun epochDay(iso: String): Long? {
-        val parts = iso.trim().split('-')
-        if (parts.size != 3) return null
-        val year = parts[0].toIntOrNull() ?: return null
-        val month = parts[1].toIntOrNull() ?: return null
-        val day = parts[2].toIntOrNull() ?: return null
+        val text = iso.trim()
+        if (text.length != 10 || text[4] != '-' || text[7] != '-') return null
+        for (index in text.indices) {
+            if (index != 4 && index != 7 && text[index] !in '0'..'9') return null
+        }
+        val year = text.substring(0, 4).toInt()
+        val month = text.substring(5, 7).toInt()
+        val day = text.substring(8, 10).toInt()
         if (month !in 1..12 || day !in 1..daysInMonth(year, month)) return null
         val y = if (month <= 2) year - 1 else year
         val era = y.floorDiv(400)
